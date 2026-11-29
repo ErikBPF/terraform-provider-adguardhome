@@ -5,6 +5,11 @@ Semantic Versioning.
 
 ## Unreleased
 
+### Security
+
+- Update gRPC and its transitive dependencies to patched versions before the
+  next signed release.
+
 ### Added
 
 - State move support from all five legacy `adguard_*` resource types after
