@@ -40,3 +40,21 @@ The release signing key is published at
 
 If any verification fails, do not replace assets under the same tag. Mark the
 release affected, fix forward, and publish a new patch version.
+
+## Signing other namespace providers
+
+The `Sign provider release` workflow signs release checksums for the six
+`ErikBPF` Terraform providers with the existing AdGuard Home release key.
+The public key is already registered for the `ErikBPF` Terraform Registry
+namespace. The private key and passphrase remain in `production-release`.
+
+Build and test the target provider at a recorded commit before dispatching
+the workflow. Supply its provider name, version without `v`, and verified
+SHA256SUMS covering the platform archives and Registry manifest. Only dispatch
+checksums for artifacts you intend to publish: a signature authenticates those
+artifacts as releases from this namespace.
+
+Download the signature artifact, verify it against the registered public key,
+and verify every checksum against the release files before publishing. The
+workflow neither checks out target code nor publishes to other repositories.
+Keep existing release assets immutable; publish a new version for corrections.
