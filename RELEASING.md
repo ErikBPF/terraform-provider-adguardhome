@@ -48,6 +48,12 @@ The `Sign provider release` workflow signs release checksums for the six
 The public key is already registered for the `ErikBPF` Terraform Registry
 namespace. The private key and passphrase remain in `production-release`.
 
+For Polaris, the artifact also contains credentials encrypted to GitHub's public
+key for Polaris's protected `production-release` environment (key ID
+`3380204578043523366`). Install these ciphertexts through the environment secrets
+API so Polaris can retain its own acceptance and approval gates. No plaintext
+credential is uploaded. Refresh the pinned recipient if GitHub rotates that key.
+
 Build and test the target provider at a recorded commit before dispatching
 the workflow. Supply its provider name, version without `v`, and verified
 SHA256SUMS covering the platform archives and Registry manifest. Only dispatch

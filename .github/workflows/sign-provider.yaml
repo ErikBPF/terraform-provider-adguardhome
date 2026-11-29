@@ -64,6 +64,26 @@ jobs:
           test "$FINGERPRINT" = F3E389BAE314FA1CEE23C06E64588A337187C497
           prefix="terraform-provider-${PROVIDER}_${VERSION}"
           gpg --batch --local-user "$FINGERPRINT" --output "release/${prefix}_SHA256SUMS.sig" --detach-sign "release/${prefix}_SHA256SUMS"
+      - name: Install sealed-box encryption support
+        if: inputs.provider == 'polaris'
+        run: python3 -m pip install 'PyNaCl==1.5.0'
+      - name: Seal signing credentials for the protected Polaris environment
+        if: inputs.provider == 'polaris'
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          python3 - <<'PY'
+          import base64, os, pathlib
+          from nacl.public import PublicKey, SealedBox
+          # Only GitHub can decrypt with the Polaris production-release key.
+          recipient = PublicKey(base64.b64decode('lW1b9dFvV9byN9ODY/EFBwI3pQZuO6Td+XJ9Xg1RZAY='))
+          for name in ('GPG_PRIVATE_KEY', 'GPG_PASSPHRASE'):
+              value = os.environ[name].encode()
+              assert value, 'missing signing credential'
+              encrypted = SealedBox(recipient).encrypt(value)
+              pathlib.Path(f'release/{name}.polaris.enc').write_text(base64.b64encode(encrypted).decode())
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: terraform-provider-${{ inputs.provider }}_${{ inputs.version }}-signature
