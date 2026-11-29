@@ -1,22 +1,52 @@
 name: Release
-
 on:
   push:
-    tags: ["v*"]
-
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: New semantic version without v
+        type: string
+        required: true
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
-
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+      - name: Require a release from main
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            test "$GITHUB_REF_NAME" = main
+            python3 -c 'import os,re; assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", os.environ["VERSION"])'
+          else
+            test "$GITHUB_REF_TYPE" = tag
+          fi
+      - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5 # v6.2.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go vet ./...
+      - run: go test -race -count=1 -timeout=5m ./...
   acceptance:
     uses: ./.github/workflows/testacc.yaml
-
   release:
-    needs: acceptance
+    needs: [verify, acceptance]
     runs-on: ubuntu-latest
     environment: production-release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -30,12 +60,42 @@ jobs:
         uses: crazy-max/ghaction-import-gpg@e89d40939c28e39f97cf32126055eeae86ba74ec # v6.3.0
         with:
           gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
-          passphrase: ${{ secrets.GPG_PASSPHRASE }}
+          passphrase: ${{ secrets.GPG_PASSPHRASE || secrets.PASSPHRASE }}
+      - name: Verify release signing identity
+        env:
+          ACTUAL: ${{ steps.gpg.outputs.fingerprint }}
+          EXPECTED: ${{ vars.RELEASE_SIGNING_KEY_FINGERPRINT }}
+        run: |
+          test -n "$EXPECTED"
+          test "$ACTUAL" = "$EXPECTED"
       - name: Install pinned Syft for SBOM generation
         uses: anchore/sbom-action/download-syft@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
-      - name: Release archives, checksums, signatures, and SBOMs
-        uses: goreleaser/goreleaser-action@5daf1e915a5f0af01ddbcd89a43b8061ff4f1a89 # v7.2.2
+      - name: Create or verify the signed release tag
+        env:
+          VERSION: ${{ inputs.version }}
+          FINGERPRINT: ${{ steps.gpg.outputs.fingerprint }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            tag="v$VERSION"
+            if ! git show-ref --verify --quiet "refs/tags/$tag"; then
+              git config user.name 'ErikBPF release signing'
+              git config user.email 'erikbpf@users.noreply.github.com'
+              git -c user.signingkey="$FINGERPRINT" tag --sign "$tag" -m "Release $tag"
+              git push origin "refs/tags/$tag"
+            fi
+          fi
+          test "$(git rev-parse "$tag^{}")" = "$GITHUB_SHA"
+          git verify-tag "$tag"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Release already exists; publish a new version instead of replacing assets.' >&2
+            exit 1
+          fi
+          echo "GORELEASER_CURRENT_TAG=$tag" >> "$GITHUB_ENV"
+      - uses: goreleaser/goreleaser-action@5daf1e915a5f0af01ddbcd89a43b8061ff4f1a89 # v7.2.2
         with:
+          version: '~> v2'
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ github.token }}
